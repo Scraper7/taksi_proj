@@ -17,7 +17,7 @@ import {
 } from '../../tools/emulatorMode'
 import { getDefaultCityLocationClassId, getDefaultIntercityLocationClassId, getOfferResponseBookingCommentIds, getPassengerConfirmedChoice, getStoredChoiceOrderMode, setStoredChoiceOrderMode } from '../../tools/driverOffer'
 import { writeRawLog } from '../../tools/rawLog'
-import * as API from '../../API'
+import { backendGateway } from '../../platform/adapters/LegacyBackendGateway'
 
 export type BrowserEmulatorSnapshot = {
   running: boolean
@@ -1974,7 +1974,7 @@ function coordinateAddressFallback(point: Point, label: 'подачи' | 'наз
 
 async function resolveGeneratedPointAddress(point: any, label: 'подачи' | 'назначения') {
   try {
-    const response = await API.reverseGeocode(String(point.latitude), String(point.longitude))
+    const response = await backendGateway.reverseGeocode(String(point.latitude), String(point.longitude))
     const resolved = compactReverseAddress(response)
     if (resolved.address && !isGeneratedAddressPlaceholder(resolved.address)) {
       return {

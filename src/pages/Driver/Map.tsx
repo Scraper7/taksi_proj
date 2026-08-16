@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { connect, ConnectedProps } from 'react-redux'
-import { useNavigate } from 'react-router-dom'
 import L from 'leaflet'
 import 'leaflet.markercluster'
 import 'leaflet.markercluster/dist/MarkerCluster.css'
@@ -31,7 +30,6 @@ import {
 } from '../../tools/utils'
 import { useInterval } from '../../tools/hooks'
 import SITE_CONSTANTS from '../../siteConstants'
-import * as API from '../../API'
 import { orderActionCreators } from '../../state/order'
 import { modalsActionCreators } from '../../state/modals'
 import { areasActionCreators, areasSelectors } from '../../state/areas'
@@ -41,7 +39,12 @@ import PageSection from '../../components/PageSection'
 import Button from '../../components/Button'
 import SmoothRotatingMarker from '../../components/SmoothRotatingMarker'
 import { EDriverTabs } from '.'
-import { useMapChannel } from '../../platform/map-channel'
+import {
+  PLATFORM_ROUTES,
+  useDriverHudSurface,
+  useMapSurface,
+  usePlatformNavigate,
+} from '../../platform/platform-interface'
 import { DRIVER_OFFER_LIFETIME_MS, isOfferOrder, isVotingOrder } from '../../tools/driverOffer'
 import { BROWSER_EMULATOR_STATE_EVENT, isBrowserEmulatorRunning, isDriverEmulatorTargetOrder, isEmulatedClientOrder } from '../../tools/emulatorMode'
 import {
@@ -61,6 +64,11 @@ import {
 import { writeFlowEvent } from '../../tools/flowLog'
 import { writeRawLog } from '../../tools/rawLog'
 import { summarizeOrder } from '../../tools/frontendLog'
+import {
+  DRIVER_MAP_EVENTS,
+  driverMapGateway,
+} from '../../platform/adapters/DriverMapGateway'
+import type { DriverMapFailurePayload } from '../../platform/adapters/DriverMapGateway'
 import './styles.scss'
 
 const cachedDriverMapStateKey = 'cachedDriverMapState'
@@ -486,7 +494,7 @@ interface IContentProps extends IProps {
 }
 
 function DriverOrderMapModeContent({
-  user,
+  user: userProp,
   activeOrders: activeOrdersProp,
   readyOrders: readyOrdersProp,
   locate,
@@ -500,7 +508,15 @@ function DriverOrderMapModeContent({
   wayGraph,
 }: IContentProps) {
 
-  const navigate = useNavigate()
+  const navigate = usePlatformNavigate()
+  const driverPresentation = useDriverHudSurface()
+  const user = driverPresentation.available ? driverPresentation.user ?? userProp : userProp
+  const snapshotActiveOrders = driverPresentation.available ?
+    driverPresentation.activeOrders as IOrder[] :
+    activeOrdersProp
+  const snapshotReadyOrders = driverPresentation.available ?
+    driverPresentation.readyOrders as IOrder[] :
+    readyOrdersProp
   const map = useMap()
 
   const [lastPositions, setLastPositions] = useState<[number, number][]>([])
@@ -539,10 +555,9 @@ function DriverOrderMapModeContent({
   const [mockEnabled, setMockEnabled] = useState(() => isMarkerMockEnabled())
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null)
 
-  // Platform Core: единственная граница карты с приложением на Stage 1.
-  // Выбор заказа уходит Action'ом driver.order.select; открытие карточки —
-  // решение стороны Application (в мок-режиме карточка по-прежнему не открывается).
-  const mapChannel = useMapChannel({ mockEnabled, setOrderCardModal })
+  // Platform Interface: Map Surface управляет lifecycle существующего Map Channel
+  // и реакцией UI, не меняя Action/Event или поведение мок-режима.
+  const mapChannel = useMapSurface({ mockEnabled, setOrderCardModal })
   const [hintBgAlpha, setHintBgAlpha] = useState(85)
   const [legendOpen, setLegendOpen] = useState(false)
   const [mapFilters, setMapFilters] = useState<TMapFilters>(DEFAULT_MAP_FILTERS)
@@ -554,6 +569,51 @@ function DriverOrderMapModeContent({
   // Тик живых таймеров жизни заказа (vote/offer убывают, direct растёт). Раз в секунду
   // перерисовываем подписи/кольца и пересчитываем, какие VOTE-заказы пора убрать с карты.
   const [mockTick, setMockTick] = useState(0)
+
+  useEffect(() => {
+    const unmountGateway = driverMapGateway.mount()
+    const unsubscribe = driverMapGateway.subscribe(event => {
+      const payload = event.payload as {
+        readonly orderId?: IOrder['b_id']
+        readonly points?: readonly [number, number][]
+      }
+
+      switch (event.type) {
+        case DRIVER_MAP_EVENTS.Arrived:
+        case DRIVER_MAP_EVENTS.Started:
+          if (payload.orderId)
+            getOrder(payload.orderId)
+          break
+        case DRIVER_MAP_EVENTS.Finished:
+          if (!payload.orderId)
+            break
+          setStartedVotingOrderIds(removeStoredStartedVotingOrderId(payload.orderId))
+          getOrder(payload.orderId)
+          navigate(PLATFORM_ROUTES.DriverOrders, { query: { tab: EDriverTabs.Lite } })
+          setRatingModal({ isOpen: true, orderID: payload.orderId })
+          break
+        case DRIVER_MAP_EVENTS.CardOpened:
+          if (payload.orderId)
+            setOrderCardModal({ isOpen: true, orderId: payload.orderId })
+          break
+        case DRIVER_MAP_EVENTS.AreasRequested:
+          if (payload.points?.length)
+            getAreasBetweenPoints([...payload.points])
+          break
+        case DRIVER_MAP_EVENTS.Failed: {
+          const failure = event.payload as DriverMapFailurePayload
+          console.error('[DriverMap]', failure.code, failure.message)
+          setMessageModal({ isOpen: true, status: EStatuses.Fail, message: t(TRANSLATION.ERROR) })
+          break
+        }
+      }
+    })
+
+    return () => {
+      unsubscribe()
+      unmountGateway()
+    }
+  }, [getAreasBetweenPoints, getOrder, navigate, setMessageModal, setOrderCardModal, setRatingModal])
 
   useEffect(() => {
     if (!mockEnabled) return undefined
@@ -594,8 +654,8 @@ function DriverOrderMapModeContent({
 
   // Когда мок включён, карта берёт заказы из мок-источника. Реальные props в мок-режиме
   // не обновляются (polling отрублен в Driver/index.tsx), поэтому их игнорируем.
-  const activeOrders = mockEnabled && mockBundle ? mockBundle.active : activeOrdersProp
-  const readyOrders = mockEnabled && mockBundle ? mockBundle.ready : readyOrdersProp
+  const activeOrders = mockEnabled && mockBundle ? mockBundle.active : snapshotActiveOrders
+  const readyOrders = mockEnabled && mockBundle ? mockBundle.ready : snapshotReadyOrders
 
   const markerCtx = useMemo<IMarkerRenderCtx>(() => ({
     currentUserId: user?.u_id,
@@ -1092,7 +1152,7 @@ function DriverOrderMapModeContent({
 
     let cancelled = false
 
-    API.reverseGeocode(
+    driverMapGateway.reverseGeocode(
       String(routeOrder.b_destination_latitude),
       String(routeOrder.b_destination_longitude),
       { details: true },
@@ -1125,16 +1185,13 @@ function DriverOrderMapModeContent({
     routeOrderResolvedDestination,
   ])
 
-  const runMapOrderAction = (mutation: () => Promise<void>) => {
+  const runMapOrderAction = (action: () => Promise<void>) => {
     if (mapActionPending)
       return
 
     setMapActionPending(true)
-    mutation()
-      .catch(error => {
-        console.error(error)
-        setMessageModal({ isOpen: true, status: EStatuses.Fail, message: t(TRANSLATION.ERROR) })
-      })
+    action()
+      .catch(() => undefined)
       .finally(() => setMapActionPending(false))
   }
 
@@ -1142,12 +1199,7 @@ function DriverOrderMapModeContent({
     const order = activeDriverOrder?.order
     if (!order) return
 
-    runMapOrderAction(async() => {
-      await API.setOrderState(order.b_id, EBookingDriverState.Arrived)
-      if (order.b_voting)
-        await API.arrivedVotingOrder(order.b_id)
-      getOrder(order.b_id)
-    })
+    runMapOrderAction(() => driverMapGateway.arrive(order.b_id, Boolean(order.b_voting)))
   }
 
   const onMapStartedClick = () => {
@@ -1155,26 +1207,17 @@ function DriverOrderMapModeContent({
     if (!order) return
 
     if (order.b_voting) {
-      setOrderCardModal({ isOpen: true, orderId: order.b_id })
+      void driverMapGateway.openCard(order.b_id)
       return
     }
 
-    runMapOrderAction(async() => {
-      await API.setOrderState(order.b_id, EBookingDriverState.Started)
-      getOrder(order.b_id)
-    })
+    runMapOrderAction(() => driverMapGateway.start(order.b_id))
   }
 
   const onCompleteOrderClick = () => {
     if (!currentOrder) return
 
-    runMapOrderAction(async() => {
-      await API.setOrderState(currentOrder.b_id, EBookingDriverState.Finished)
-      setStartedVotingOrderIds(removeStoredStartedVotingOrderId(currentOrder.b_id))
-      getOrder(currentOrder.b_id)
-      navigate(`/driver-order?tab=${EDriverTabs.Lite}`)
-      setRatingModal({ isOpen: true, orderID: currentOrder.b_id })
-    })
+    runMapOrderAction(() => driverMapGateway.finish(currentOrder.b_id))
   }
 
   const mapPrimaryAction = useMemo(() => {
@@ -1447,7 +1490,7 @@ function DriverOrderMapModeContent({
     if (mockEnabled) return
     if (!currentRouteStart || !currentRouteTarget) return
 
-    getAreasBetweenPoints([currentRouteStart, currentRouteTarget])
+    void driverMapGateway.requestAreas([currentRouteStart, currentRouteTarget])
   }, [mockEnabled, routeAreasRequestKey, getAreasBetweenPoints])
 
   useEffect(() => {
@@ -1540,7 +1583,7 @@ function DriverOrderMapModeContent({
     lastRouteTargetRef.current = to
     lastRouteGraphRef.current = wayGraph
 
-    makeRoutePointsSafe(from, to, wayGraph)
+    driverMapGateway.makeRoutePoints(from, to, wayGraph)
       .then((info) => {
         if (changed) return
         setActiveDriveRouteInfo(info)
@@ -1856,7 +1899,10 @@ function DriverOrderMapModeContent({
       }
       <button
         className='no-coords-orders'
-        onClick={() => navigate(`/driver-order?tab=${EDriverTabs.Detailed}`)}
+        onClick={() => navigate(
+          PLATFORM_ROUTES.DriverOrders,
+          { query: { tab: EDriverTabs.Detailed } },
+        )}
       >
         {
           (
@@ -2811,109 +2857,3 @@ function getHiddenOrderIds(userID?: IUser['u_id']): string[] {
 }
 
 export default connector(DriverOrderMapMode)
-
-async function makeRoutePointsSafe(
-  from: IAddressPoint,
-  to: IAddressPoint,
-  wayGraph?: IWayGraph,
-): Promise<IRouteInfo> {
-  try {
-    const apiRoute = await API.makeRoutePoints(from, to)
-    if (isUsableRouteInfo(apiRoute))
-      return apiRoute
-  } catch (error) {
-    }
-
-  const localRoute = makeLocalRoutePoints(from, to, wayGraph)
-  if (isUsableRouteInfo(localRoute))
-    return localRoute
-
-  try {
-    const osrmRoute = await makeOsrmRoutePoints(from, to)
-    if (isUsableRouteInfo(osrmRoute))
-      return osrmRoute
-  } catch (error) {
-    console.error(error)
-  }
-
-  throw new Error('Route by roads is not available')
-}
-
-async function makeOsrmRoutePoints(
-  from: IAddressPoint,
-  to: IAddressPoint,
-): Promise<IRouteInfo | null> {
-  if (!from.latitude || !from.longitude || !to.latitude || !to.longitude)
-    return null
-
-  const url = [
-    'https://router.project-osrm.org/route/v1/driving/',
-    `${from.longitude},${from.latitude};${to.longitude},${to.latitude}`,
-    '?overview=full&geometries=geojson',
-  ].join('')
-  const response = await fetch(url)
-  if (!response.ok)
-    return null
-
-  const data = await response.json()
-  const route = data?.routes?.[0]
-  const coordinates = route?.geometry?.coordinates
-  if (!Array.isArray(coordinates) || coordinates.length < 2)
-    return null
-
-  const durationSeconds = Number(route.duration) || 0
-  const hours = Math.floor(durationSeconds / 3600)
-  const minutes = Math.max(1, Math.round((durationSeconds - hours * 3600) / 60))
-
-  return {
-    distance: parseFloat(((Number(route.distance) || 0) / 1000).toFixed(2)),
-    time: { hours, minutes },
-    points: coordinates.map((item: [number, number]) => [item[1], item[0]]),
-  }
-}
-
-function isUsableRouteInfo(route: IRouteInfo | null | undefined): route is IRouteInfo {
-  return Boolean(
-    route &&
-    Array.isArray(route.points) &&
-    route.points.length > 2 &&
-    route.points.every(point =>
-      Array.isArray(point) &&
-      point.length >= 2 &&
-      Number.isFinite(point[0]) &&
-      Number.isFinite(point[1]),
-    ),
-  )
-}
-
-function makeLocalRoutePoints(
-  from: IAddressPoint,
-  to: IAddressPoint,
-  wayGraph?: IWayGraph,
-): IRouteInfo | null {
-  if (!wayGraph || !from.latitude || !from.longitude || !to.latitude || !to.longitude)
-    return null
-
-  const [startNode] = wayGraph.findClosestNode(from.latitude, from.longitude)
-  const [endNode] = wayGraph.findClosestNode(to.latitude, to.longitude)
-  if (!startNode || !endNode)
-    return null
-
-  const [path, distanceMeters] = wayGraph.findShortestPath(startNode.id, endNode.id)
-  if (path.length < 2 || !Number.isFinite(distanceMeters))
-    return null
-
-  const minutes = Math.max(1, Math.round(distanceMeters / 1000 / 35 * 60))
-  return {
-    distance: parseFloat((distanceMeters / 1000).toFixed(2)),
-    time: {
-      hours: Math.floor(minutes / 60),
-      minutes: minutes % 60,
-    },
-    points: [
-      [from.latitude, from.longitude],
-      ...path.map(node => [node.latitude, node.longitude] as [number, number]),
-      [to.latitude, to.longitude],
-    ],
-  }
-}

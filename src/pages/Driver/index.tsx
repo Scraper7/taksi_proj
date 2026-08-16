@@ -1,5 +1,4 @@
 import React, { createContext, useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import DriverOrders from './Orders'
 import DriverMap from './Map'
 import { t, TRANSLATION } from '../../localization'
@@ -18,12 +17,13 @@ import ErrorFrame from '../../components/ErrorFrame'
 import images from '../../constants/images'
 import { withLayout } from '../../HOCs/withLayout'
 import { addHiddenOrder } from '../../tools/utils'
-import * as API from '../../API'
+import { backendGateway } from '../../platform/adapters/LegacyBackendGateway'
 import { getOfferEvent, getStoredDriverOffer, isOfferOrder, updateStoredDriverOfferStatus } from '../../tools/driverOffer'
 import { BROWSER_EMULATOR_STATE_EVENT, getVisibleBrowserEmulatorOrderIds, isAnyBrowserEmulatorModeRunning } from '../../tools/emulatorMode'
 import { isMarkerMockEnabled, MARKER_MOCK_STATE_EVENT } from '../../tools/markerMock'
 import { writeFlowEvent } from '../../tools/flowLog'
 import { writeRawLog } from '../../tools/rawLog'
+import { PLATFORM_ROUTES, usePlatformNavigate } from '../../platform/platform-interface'
 
 const mapStateToProps = (state: IRootState) => ({
   activeOrders: ordersSelectors.activeOrders(state),
@@ -79,7 +79,7 @@ const Driver: React.FC<IProps> = ({
 
   const { tab = EDriverTabs.Lite } = useQuery()
 
-  const navigate = useNavigate()
+  const navigate = usePlatformNavigate()
 
   const ordersAddressRef = useRef<{ [orderId:string]: IAddressPoint }>({})
   const previousVotingParticipations = useRef<IOrder[]>([])
@@ -208,7 +208,7 @@ const Driver: React.FC<IProps> = ({
       if (activeOrderIds.has(previousOrder.b_id))
         continue
 
-      API.getOrder(previousOrder.b_id)
+      backendGateway.getOrder(previousOrder.b_id)
         .then(order => {
           if (
             order?.b_completed ||
@@ -267,7 +267,7 @@ const Driver: React.FC<IProps> = ({
       if (isVotingOrderExpired(previousOrder))
         continue
 
-      API.getOrder(previousOrder.b_id)
+      backendGateway.getOrder(previousOrder.b_id)
         .then(order => {
           if (!order || order.b_state === EBookingStates.Canceled)
             notifyClientCancelled(previousOrder.b_id)
@@ -360,11 +360,11 @@ const Driver: React.FC<IProps> = ({
   }
 
   const onFirstTabClick = () => {
-    navigate(`/driver-order?tab=${EDriverTabs.Lite}`)
+    navigate(PLATFORM_ROUTES.DriverOrders, { query: { tab: EDriverTabs.Lite } })
   }
 
   const onSecondTabClick = () => {
-    navigate(`/driver-order?tab=${EDriverTabs.Detailed}`)
+    navigate(PLATFORM_ROUTES.DriverOrders, { query: { tab: EDriverTabs.Detailed } })
   }
 
   const hideDriverTabsOnActiveMap = tab === EDriverTabs.Map && Boolean(
@@ -387,7 +387,10 @@ const Driver: React.FC<IProps> = ({
           {t(TRANSLATION.ALL)}
         </button>
         <button
-          onClick={() => navigate(`/driver-order?tab=${EDriverTabs.Map}`)}
+          onClick={() => navigate(
+            PLATFORM_ROUTES.DriverOrders,
+            { query: { tab: EDriverTabs.Map } },
+          )}
           className={cn('driver-tabs__tab', { 'driver-tabs__tab--active': tab === EDriverTabs.Map })}
         >
           {t(TRANSLATION.MAP)}

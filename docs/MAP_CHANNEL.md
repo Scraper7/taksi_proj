@@ -1,7 +1,14 @@
 # Канал «карта» — Platform Core
 
 Как карта водителя разговаривает с приложением через Interaction Contract.
-Реализация Stage 1: через контракт идёт ровно одно действие — тап по заказу.
+Основная часть документа фиксирует реализацию Stage 1, в которой через контракт
+шёл только тап по заказу. Это исторический baseline, а не текущий предел канала.
+
+**Актуальный статус 2026-08-08:** карта подключена к PI Surface/Runtime;
+Arrive, Start, Confirm Boarding, Finish, открытие карточки и запрос areas работают
+через Action/Event. Backend и стратегия маршрутизации скрыты за адаптерами,
+Driver state читается из Snapshot projection. См.
+[PLATFORM_INTERFACE_STAGE3_6_REPORT.md](PLATFORM_INTERFACE_STAGE3_6_REPORT.md).
 
 История и обоснование этапа — [STAGE1_REPORT.md](STAGE1_REPORT.md).
 
@@ -242,7 +249,41 @@ Mapper → один обработчик. Grep-якоря: `mapChannel.selectOrd
 Полный список ограничений этапа и план их снятия —
 [ROADMAP_PLATFORM_CORE.md](ROADMAP_PLATFORM_CORE.md).
 
-## Как добавить второе действие
+## Следующий этап развития после Stage 1
+
+Исторически после Stage 1 следующим шагом было выделение Platform Interface. Этот
+шаг уже выполнен; раздел сохранён как обоснование принятого направления.
+
+Следующим этапом развития Platform Core является выделение Platform Interface
+(PI) — универсального слоя представления между Platform Core и Platform Channel.
+
+```text
+Platform Core
+        │
+        ▼
+Platform Interface
+        │
+        ▼
+Platform Channel
+```
+
+Platform Interface позволит использовать один сценарий взаимодействия через
+различные способы представления (Surface), не изменяя Platform Core и Interaction
+Contract.
+
+Surface Map, HUD, List, Simple и Chat зарегистрированы. Существующий Map Channel
+подключён к Surface Map и сохраняет действующий Interaction Contract. Surface и
+Channel остаются разными слоями.
+
+Stage 2 не заменяет архитектуру Stage 1, а расширяет её универсальным слоем
+представления для Web, Mobile, Telegram, WhatsApp и других пользовательских
+каналов. Целевая модель описана в [SURFACE_MODEL.md](SURFACE_MODEL.md).
+
+## Как добавлялось второе действие на границе Stage 1
+
+Ниже сохранён первоначальный шаблон расширения `map-channel`. Текущие lifecycle-
+действия водителя регистрируются через общий PI Runtime и backend gateway; новый
+UI-код не должен создавать прямые вызовы Redux/API из карты.
 
 1. В `map-channel-protocol.ts` — константы типов и типы payload нового Action/Event.
 2. В `MapMapper.ts` — чистая функция-маппер: валидный вход → Action, невалидный →

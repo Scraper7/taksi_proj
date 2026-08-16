@@ -3,7 +3,7 @@
 Обзорный документ по репозиторию `taksi_proj`. Детали — в соседних файлах:
 [MAP_CHANNEL.md](MAP_CHANNEL.md), [STATE_AND_API.md](STATE_AND_API.md),
 [MOCK_MODE.md](MOCK_MODE.md), [REPOSITORY_MAP.md](REPOSITORY_MAP.md),
-[STAGE1_REPORT.md](STAGE1_REPORT.md).
+[STAGE1_REPORT.md](STAGE1_REPORT.md), [SURFACE_MODEL.md](SURFACE_MODEL.md).
 
 ---
 
@@ -26,6 +26,19 @@ Environment → Provider → Mapper → Channel → Interaction Contract → App
 ```
 
 Карта водителя — один из **каналов** взаимодействия. Stage 1 миграции завершён.
+
+Следующим этапом развития Platform Core является выделение универсального слоя
+**Platform Interface (PI)**.
+
+Platform Interface располагается между Platform Core и Platform Channel и
+отвечает за преобразование состояния платформы в пользовательское представление.
+PI не содержит бизнес-логики и не заменяет Platform Channel. Каждый Platform
+Channel реализует один или несколько способов представления (Surface),
+определённых Platform Interface.
+
+Первая реализация использует существующий `Map Channel`. На следующих этапах
+аналогичным образом будут подключены HUD, List, Simple и Chat без изменения
+Platform Core и Interaction Contract.
 
 ## Стек
 
@@ -155,16 +168,17 @@ src/index.tsx
                                        │
                                        ▼  ВЫХОД
         ┌──────────────────────────────────────────────────────────┐
-        │ 1. Interaction Contract  ← тап по заказу (Stage 1)        │
-        │ 2. props-диспатчи Redux  ← 5 вызовов, мимо контракта      │
-        │ 3. прямые API.*          ← 4 вызова, мимо контракта       │
-        │ 4. navigate / localStorage                                │
+        │ 1. Interaction Contract  ← намерения карты                │
+        │ 2. Snapshot projection   ← user/orders/availableActions   │
+        │ 3. backend gateway       ← API скрыт за adapter boundary  │
+        │ 4. UI effects            ← modal/refresh/navigation       │
         └──────────────────────────────────────────────────────────┘
 ```
 
-Ключевое про источник заказов: карта **не запрашивает заказы сама**. Их приносят
-саги модуля `orders` (нормализованный кэш по `b_id` со счётчиками подписчиков), а
-родительская страница отдаёт готовые массивы пропсами.
+Ключевое про источник заказов: карта **не запрашивает заказы сама**. Сейчас их
+приносят саги модуля `orders`, `LegacyReduxSnapshotProvider` формирует PI Snapshot,
+а Driver projection отдаёт карте read-only представление. Родительские props
+сохранены только как bootstrap fallback на период миграции.
 
 ⚠️ **Важно и неочевидно.** Для роли водителя живого пути «просто к бэку» сейчас
 **нет**: вотчеры требуют, чтобы был запущен браузерный эмулятор
@@ -187,16 +201,12 @@ src/index.tsx
 │  !mockEnabled →         │    driver.order.selected   └────────────────────────┘
 │  setOrderCardModal      │
 ├─────────────────────────┤
-│ ОСТАЛЬНОЕ — НАПРЯМУЮ:   │
-│ setMessageModal         │──► Redux (мимо контракта)
-│ getOrder ×3             │──► Redux
-│ setOrderCardModal       │──► Redux (в onMapStartedClick)
-│ setRatingModal          │──► Redux
-│ getAreasBetweenPoints   │──► Redux
-│ API.setOrderState ×3    │──► ibronevik (МУТАЦИИ)
-│ API.arrivedVotingOrder  │──► заглушка, сети нет
-│ API.reverseGeocode      │──► HERE / Nominatim
-│ API.makeRoutePoints     │──► OpenRouteService
+│ DRIVER ACTIONS:         │
+│ arrive/start/finish     │──► Action/Event gateway ──► Backend Adapter
+│ confirm boarding        │──► Action/Event gateway ──► Backend Adapter
+│ open card/request areas │──► Action/Event gateway ──► UI subscriber
+│ reverse geocode/route   │──► Backend Adapter
+│ user/orders             │◄── PI Snapshot projection
 └─────────────────────────┘
 ```
 
@@ -206,13 +216,47 @@ src/index.tsx
 (`if (mockEnabled) return` в UI-подписчике `useMapChannel.ts`). Прикладной обработчик
 про мок-режим и модалки не знает вовсе.
 
-**Пока напрямую:** пять props-диспатчей и четыре вызова `API.*`. Полный разбор с
-якорями и предлагаемой очерёдностью миграции — [STATE_AND_API.md](STATE_AND_API.md).
+**Актуально на 2026-08-08:** прямых вызовов `API.*` из карты и других UI-каналов
+нет. Lifecycle карты работает через Action/Event, backend скрыт за adapter
+boundary, а Driver presentation читается из Snapshot projection. Исходный аудит
+и миграционные якоря сохранены в [STATE_AND_API.md](STATE_AND_API.md).
 Порядок этапов — [ROADMAP_PLATFORM_CORE.md](ROADMAP_PLATFORM_CORE.md).
 
-Осознанные упрощения Stage 1: Provider отдельным файлом не выделен (событие клика
-уже инкапсулировано в `eventHandlers` маркера), `snapshot()` возвращает пустое
-доменное состояние, доменного состояния за контрактом ещё нет.
+Сохраняющиеся временные части: Snapshot наполняется из Redux, а backend gateway
+вызывает legacy API. Обе реализации находятся за интерфейсами PI и заменяются при
+подключении серверного Domain API без изменения компонентов карты.
+
+### Platform Interface
+
+Platform Interface является промежуточным слоем между Platform Core и Platform
+Channel.
+
+```text
+Platform Core
+        │
+        ▼
+Platform Interface
+        │
+        ▼
+Platform Channel
+        │
+        ▼
+User
+```
+
+Platform Interface определяет:
+
+- форму представления пользовательского взаимодействия (Surface);
+- пользовательское представление состояния системы;
+- навигацию между представлениями;
+- доступные действия пользователя.
+
+Platform Channel остаётся адаптером конкретной платформы или технологии (Web,
+Mobile, Telegram, WhatsApp и т.д.) и реализует возможности Platform Interface
+средствами соответствующей среды.
+
+Подробное описание модели Surface приведено в
+[SURFACE_MODEL.md](SURFACE_MODEL.md).
 
 ## Архитектурные инварианты
 
@@ -258,6 +302,28 @@ Handler валидирует и публикует Event. Открывать м�
 запросы, те же модалки, тот же тайминг. Формат строк `[InteractionContract]` —
 механизм приёмки и меняться не должен. Доказательство эквивалентности — часть сдачи
 этапа, а не обещание.
+
+**8. Новый архитектурный уровень не вводится без доказанной необходимости (ADR-00X).**
+Interaction Model — или любой другой уровень между существующими — не появляется в
+диаграмме `Platform Core → Platform Interface → Surface → Platform Channel` до тех
+пор, пока минимум два независимых Surface не продемонстрируют общий слой логики
+взаимодействия, который невозможно естественно разместить ни в Platform Interface,
+ни в самих Surface. До этого момента такая логика остаётся внутри конкретных Surface,
+даже если это делает их асимметрично сложнее друг друга.
+
+**9. Разрастание Platform Interface решается декомпозицией, а не новым уровнем (ADR-00Y).**
+Platform Interface может делиться на внутренние модули (Registry, Navigation, Voice
+Routing, Lifecycle и др.), если эти модули реализуют разные обязанности самого
+Platform Interface. Такая декомпозиция не образует самостоятельного архитектурного
+уровня и не меняет публичную модель Platform Core → Platform Interface → Surface →
+Platform Channel. Критерий деления — обязанность слоя, а не размер файла.
+
+**10. Внутренние модули слоя не зависят друг от друга циклически.**
+Если слой (например, Platform Interface) декомпозирован на внутренние модули по
+правилу 9, эти модули подключают друг друга только через публичные контракты слоя,
+а не через прямые взаимные импорты. Правило действует для любой будущей внутренней
+декомпозиции — не только Platform Interface, — чтобы декомпозиция не превращалась в
+скрытый монолит с циклическими связями.
 
 ## Что стоит знать до первой правки
 

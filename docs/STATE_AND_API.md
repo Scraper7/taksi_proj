@@ -1,8 +1,15 @@
 # Состояние и бэкенд: прямые связи карты
 
-Карта прямых связей `src/pages/Driver/Map.tsx` с Redux и с бэкендом — материал для
-следующих этапов миграции на Platform Core. После Stage 1 через контракт идёт ровно
-одно действие (тап по заказу); всё, что перечислено здесь, — **мимо контракта**.
+Карта прямых связей `src/pages/Driver/Map.tsx` с Redux и с бэкендом была снята как
+baseline после Stage 1. Разделы 1–5 сохраняют исходный аудит и объясняют причины
+миграции; это не описание текущих прямых зависимостей.
+
+**Актуализация 2026-08-08:** все импорты `API.*` из Driver Map, остальных страниц
+и UI-компонентов удалены. Lifecycle Arrive/Start/Confirm Boarding/Finish,
+открытие карточки и запрос areas идут через Action/Event gateway. Геокодинг и
+маршрутизация проходят через backend adapter. Driver HUD/List/Map читают заказы и
+пользователя из PI Snapshot projection, который временно наполняется Redux
+Provider до подключения серверного Query API.
 
 Что уже мигрировано — [MAP_CHANNEL.md](MAP_CHANNEL.md).
 
@@ -219,3 +226,67 @@ API **не используются**.
    `arrivedVotingOrder`.
 4. **Состояние в snapshot** — когда через контракт пойдут не только действия.
 5. **Навигация и модалки** как события приложения, а не команды из карты.
+
+## 6. Следующий этап — Platform Interface
+
+**Статус 2026-08-08:** PI, базовый Runtime, UI/backend adapter boundary и Driver
+Snapshot projection реализованы. Реальный серверный FSM transport в репозитории
+отсутствует; после появления его контракта заменяются только legacy Provider и
+gateway, без повторной переделки UI. См.
+[PLATFORM_INTERFACE_RUNTIME.md](PLATFORM_INTERFACE_RUNTIME.md).
+
+После завершения Stage 1 и до переноса остальных взаимодействий карты следующим
+этапом становится выделение Platform Interface (PI).
+
+Если Stage 1 отделяет карту от приложения посредством Interaction Contract, то
+PI отделяет бизнес-логику Platform Core от конкретного пользовательского
+представления.
+
+```text
+Platform Core
+        │
+        ▼
+Platform Interface
+        │
+        ▼
+Platform Channel
+```
+
+Появляется понятие **Surface** — универсальной формы пользовательского
+взаимодействия. Первый набор Surface: Map, HUD, List, Simple и Chat.
+
+Миграция Platform Interface не требует изменения уже реализованных Action,
+Event, Mapper, Handler и Interaction Contract. Существующий Map Channel
+подключается к Surface Map без изменения поведения.
+
+Развитие продолжается эволюционно:
+
+```text
+Stage 1
+
+Map Channel
+        │
+Interaction Contract
+        │
+Platform Core
+
+↓
+
+Stage 2
+
+Map Surface
+HUD Surface
+List Surface
+Simple Surface
+Chat Surface
+        │
+Platform Interface
+        │
+Interaction Contract
+        │
+Platform Core
+```
+
+Stage 2 не заменяет Stage 1, а создаёт каркас, через который на Stage 3 будут
+мигрировать оставшиеся прямые связи карты из разделов 1–5. Подробная модель
+Surface приведена в [SURFACE_MODEL.md](SURFACE_MODEL.md).

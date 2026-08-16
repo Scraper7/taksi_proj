@@ -1,14 +1,14 @@
 import React from 'react'
 import { connect, ConnectedProps } from 'react-redux'
-import { useNavigate } from 'react-router-dom'
 import Button from '../Button'
 import './styles.scss'
-import * as API from '../../API'
+import { passengerGateway } from '../../platform/adapters/LegacyPassengerGateway'
 import { t, TRANSLATION } from '../../localization'
 import { modalsActionCreators, modalsSelectors } from '../../state/modals'
 import { IRootState } from '../../state'
 import Overlay from './Overlay'
 import { orderSelectors } from '../../state/order'
+import { PLATFORM_ROUTES, usePlatformNavigate } from '../../platform/platform-interface'
 
 const mapStateToProps = (state: IRootState) => ({
   isOpen: modalsSelectors.isDriverCancelModalOpen(state),
@@ -29,13 +29,13 @@ const CancelDriverOrderModal: React.FC<IProps> = ({
   setDriverCancelModal,
   selectedOrderId,
 }) => {
-  const navigate = useNavigate()
+  const navigate = usePlatformNavigate()
 
   const onCancel = () => {
     console.log('onCancel', selectedOrderId)
     if (selectedOrderId) {
-      API.cancelDrive(selectedOrderId)
-      navigate('/driver-order')
+      passengerGateway.cancelOrder(selectedOrderId)
+      navigate(PLATFORM_ROUTES.DriverOrders)
     }
     setDriverCancelModal(false)
   }
