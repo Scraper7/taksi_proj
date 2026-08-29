@@ -219,3 +219,61 @@ API **не используются**.
    `arrivedVotingOrder`.
 4. **Состояние в snapshot** — когда через контракт пойдут не только действия.
 5. **Навигация и модалки** как события приложения, а не команды из карты.
+
+## 6. Следующий этап — Platform Interface
+
+После завершения Stage 1 и до переноса остальных взаимодействий карты следующим
+этапом становится выделение Platform Interface (PI).
+
+Если Stage 1 отделяет карту от приложения посредством Interaction Contract, то
+PI отделяет бизнес-логику Platform Core от конкретного пользовательского
+представления.
+
+```text
+Platform Core
+        │
+        ▼
+Platform Interface
+        │
+        ▼
+Platform Channel
+```
+
+Появляется понятие **Surface** — универсальной формы пользовательского
+взаимодействия. Первый набор Surface: Map, HUD, List, Simple и Chat.
+
+Миграция Platform Interface не требует изменения уже реализованных Action,
+Event, Mapper, Handler и Interaction Contract. Существующий Map Channel
+подключается к Surface Map без изменения поведения.
+
+Развитие продолжается эволюционно:
+
+```text
+Stage 1
+
+Map Channel
+        │
+Interaction Contract
+        │
+Platform Core
+
+↓
+
+Stage 2
+
+Map Surface
+HUD Surface
+List Surface
+Simple Surface
+Chat Surface
+        │
+Platform Interface
+        │
+Interaction Contract
+        │
+Platform Core
+```
+
+Stage 2 не заменяет Stage 1, а создаёт каркас, через который на Stage 3 будут
+мигрировать оставшиеся прямые связи карты из разделов 1–5. Подробная модель
+Surface приведена в [SURFACE_MODEL.md](SURFACE_MODEL.md).

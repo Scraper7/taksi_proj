@@ -242,6 +242,36 @@ Mapper → один обработчик. Grep-якоря: `mapChannel.selectOrd
 Полный список ограничений этапа и план их снятия —
 [ROADMAP_PLATFORM_CORE.md](ROADMAP_PLATFORM_CORE.md).
 
+## Следующий этап развития
+
+Stage 1 выделил взаимодействие карты с приложением через Platform Channel и
+Interaction Contract.
+
+Следующим этапом развития Platform Core является выделение Platform Interface
+(PI) — универсального слоя представления между Platform Core и Platform Channel.
+
+```text
+Platform Core
+        │
+        ▼
+Platform Interface
+        │
+        ▼
+Platform Channel
+```
+
+Platform Interface позволит использовать один сценарий взаимодействия через
+различные способы представления (Surface), не изменяя Platform Core и Interaction
+Contract.
+
+На первом этапе планируется поддержка Surface Map, HUD, List, Simple и Chat.
+Существующий Map Channel будет подключён к Surface Map и сохранит действующий
+Interaction Contract. Surface и Channel при этом остаются разными слоями.
+
+Stage 2 не заменяет архитектуру Stage 1, а расширяет её универсальным слоем
+представления для Web, Mobile, Telegram, WhatsApp и других пользовательских
+каналов. Целевая модель описана в [SURFACE_MODEL.md](SURFACE_MODEL.md).
+
 ## Как добавить второе действие
 
 1. В `map-channel-protocol.ts` — константы типов и типы payload нового Action/Event.
